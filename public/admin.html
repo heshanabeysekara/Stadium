@@ -1,0 +1,17 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Box office admin</title>
+<style>body{font:15px system-ui;background:#070d1c;color:#eef;max-width:900px;margin:auto;padding:16px}input,button{font:inherit;padding:8px}table{width:100%;border-collapse:collapse;margin:10px 0}td,th{border-bottom:1px solid #345;padding:6px;text-align:left}div{overflow-x:auto}</style>
+<h1>Box office</h1><input id="key" type="password" placeholder="Admin key"> <input id="date" type="date"> <button id="load">Show day</button> <button id="csv">Export Daily Report (CSV)</button>
+<h2>Gate check-in</h2><input id="ref" placeholder="Scan or type RPS- code"> <button id="chk">Check in</button> <p id="msg" role="status"></p><h2 id="sum"></h2><div id="out"></div>
+<script>
+const $=i=>document.getElementById(i),esc=v=>String(v??'').replace(/[&<>"]/g,c=>`&#${c.charCodeAt(0)};`);
+$('date').value=new Date(Date.now()+19800000).toISOString().slice(0,10);
+const names=['Grand Lower','Grand Upper','Club House','Block A','Block A Upper','Block B','Grass','Block C','Block D','Block D Upper','West Lower','West Upper'];
+const call=async(u,o={})=>{const r=await fetch(u,{...o,headers:{'x-admin-key':$('key').value,'Content-Type':'application/json'}});if(!r.ok)throw Error((await r.json()).error);return r};
+const safe=f=>async()=>{try{$('msg').textContent='';await f()}catch(e){$('msg').textContent=e.message}};
+const table=(h,rows)=>`<table><tr>${h.map(x=>`<th>${x}</th>`).join('')}</tr>${rows.map(r=>`<tr>${r.map(c=>`<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</table>`;
+$('load').onclick=safe(async()=>{const d=await(await call('/api/bookings/daily?date='+$('date').value)).json();
+  $('sum').textContent=`${d.tickets} tickets, LKR ${d.revenue.toLocaleString()} on ${d.date}`;
+  $('out').innerHTML=table(['Time','Reference','Name','Total','Status','Checked in'],d.bookings.map(b=>[b.created_at.slice(11),b.booking_ref,b.customer_name,b.total_amount,b.payment_status,b.checked_in_at]))+'<h3>Occupancy by stand</h3>'+table(['Match','Stand','Booked %'],d.occupancy.map(o=>[o.match_id,names[o.stand],o.pct]))+'<h3>Revenue by day</h3>'+table(['Day','Bookings','LKR'],d.days.map(x=>[x.day,x.bookings,x.revenue]))});
+$('csv').onclick=safe(async()=>{const r=await call(`/api/bookings/daily?format=csv&date=${$('date').value}`),a=document.createElement('a');a.href=URL.createObjectURL(await r.blob());a.download=`bookings-${$('date').value}.csv`;a.click()});
+$('chk').onclick=safe(async()=>{const r=await call('/api/checkin',{method:'POST',body:JSON.stringify({ref:$('ref').value})});$('msg').textContent=(await r.json()).message});
+</script>

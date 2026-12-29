@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>R. Premadasa Stadium seat booking</title>
+<link href="https://fonts.googleapis.com/css2?family=Saira+Semi+Condensed:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;overflow:hidden;background:#070d1c;color:#eef3ff;font:15px 'Saira Semi Condensed',system-ui,sans-serif}
+canvas{display:block;touch-action:none}
+.g{position:fixed;background:#0d182fb8;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid #ffffff1f;border-radius:14px;padding:10px 14px}
+#head{top:12px;left:12px}h1{font-size:17px}#crumb,small{color:#9fb0d0;font-size:13px}
+#match{top:12px;right:12px;border-radius:99px}
+#bar{left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+#num{font-size:36px;font-weight:700;min-width:64px}#info{flex:1;min-width:180px}
+button,select{font:inherit;font-weight:600;font-size:14px;color:inherit;background:#ffffff14;border:1px solid #ffffff26;border-radius:9px;padding:9px 13px;cursor:pointer}
+option{background:#0d182f}button:disabled{opacity:.35;cursor:default}
+.cta{background:#ffc933;color:#161000;border:0}
+#tip{pointer-events:none;display:none;border-color:#35e7ff}
+#sheet{left:50%;bottom:0;width:min(440px,100%);transform:translate(-50%,105%);visibility:hidden;transition:.4s cubic-bezier(.3,.8,.2,1);z-index:3;border-radius:18px 18px 0 0;padding:20px;background:#0d182ff5;max-height:80%;overflow:auto}
+#sheet.on{transform:translate(-50%,0);visibility:visible}
+li{display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px solid #ffffff1a}ul{padding:0;margin:10px 0}
+.key i{display:inline-block;width:9px;height:9px;margin:0 4px 0 10px;border-radius:2px}
+@media(max-width:640px){#match{top:78px;left:12px;right:auto;font-size:12px}#num{font-size:26px;min-width:0}#bar{gap:8px}button,select{padding:8px 10px}}
+@media(prefers-reduced-motion:reduce){#sheet{transition:none}}
+</style>
+</head>
+<body>
+<div class="g" id="head"><h1>R. PREMADASA STADIUM • COLOMBO</h1><div id="crumb">Overview</div></div>
+<div class="g" id="match">Sri Lanka vs India • Day/Night ODI • 2:30 PM</div>
+<div class="g" id="tip"></div>
+<div class="g" id="bar">
+  <div id="num"></div>
+  <div id="info" aria-live="polite"></div>
+  <select id="pick" aria-label="Choose a stand"><option value="">Choose a stand</option></select>
+  <button id="back">← Back to Overview</button>
+  <button id="view">View from Seat</button>
+  <button id="go" class="cta">Reserve Seat</button>
+</div>
+<div class="g" id="sheet" role="dialog" aria-label="Booking summary"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const T=THREE,$=id=>document.getElementById(id),V=(x,y,z)=>new T.Vector3(x,y,z),R=Math.PI/180;
+const FX=68,FZ=62,lkr=n=>'LKR '+n.toLocaleString('en-LK');
+let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
+const scene=new T.Scene();scene.background=new T.Color(0x070d1c);scene.fog=new T.Fog(0x070d1c,300,650);
+const cam=new T.PerspectiveCamera(45,1,.3,900);
+const gl=new T.WebGLRenderer({antialias:true});gl.setPixelRatio(Math.min(devicePixelRatio,2));document.body.prepend(gl.domElement);
+scene.add(new T.HemisphereLight(0x9fb6e8,0x1a1d24,.7));
+for(const[x,z]of[[1,1],[-1,1],[1,-1],[-1,-1]]){const l=new T.DirectionalLight(0xffe4b5,.22);l.position.set(x*80,70,z*80);scene.add(l)}
+const mat=(c,o={})=>new T.MeshLambertMaterial({color:c,side:T.DoubleSide,...o});
+const basic=(c,o={})=>new T.MeshBasicMaterial({color:c,side:T.DoubleSide,...o});
+const add=(m,x=0,y=0,z=0)=>{m.position.set(x,y,z);scene.add(m);return m};
+const at=(t,d,y)=>V((FX+d)*Math.cos(t*R),y,(FZ+d)*Math.sin(t*R));
+// sweep a [distance,height] profile around the oval
+function sweep(a0,a1,prof,material){
+  const p=[],n=Math.ceil((a1-a0)/3);
+  for(let i=0;i<n;i++){const s=a0+(a1-a0)*i/n,e=a0+(a1-a0)*(i+1)/n;
+    for(let j=0;j<prof.length-1;j++){const a=at(s,...prof[j]),b=at(e,...prof[j]),c=at(e,...prof[j+1]),d=at(s,...prof[j+1]);
+      for(const v of[a,b,c,a,c,d])p.push(v.x,v.y,v.z)}}
+  const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(p,3));g.computeVertexNormals();
+  return add(new T.Mesh(g,material));
+}
+function tex(w,h,draw){const c=document.createElement('canvas');c.width=w;c.height=h;draw(c.getContext('2d'));return new T.CanvasTexture(c)}
+// outfield with mowing stripes
+const grass=tex(1024,1024,x=>{for(let i=0;i<16;i++){x.fillStyle=i%2?'#2f8a3c':'#267433';x.fillRect(i*64,0,64,1024)}});
+const field=add(new T.Mesh(new T.CircleGeometry(1,96),mat(0xffffff,{map:grass,emissive:0x0c2a10})));field.rotation.x=-Math.PI/2;field.scale.set(FX+3,FZ+3,1);
+const line=(pts,dashed)=>{const l=new T.Line(new T.BufferGeometry().setFromPoints(pts),dashed?new T.LineDashedMaterial({color:0xffffff,dashSize:1.6,gapSize:1.4}):new T.LineBasicMaterial({color:0xffffff}));l.computeLineDistances();add(l)};
+sweep(0,360,[[-6,.05],[-6,.35],[-5.4,.35]],basic(0xffffff));
+const inner=[];for(let i=0;i<=180;i++){const a=i*2*R,s=Math.sin(a)>=0?1:-1;inner.push(V(27.4*Math.cos(a),.1,27.4*Math.sin(a)+10.06*s))}inner.push(inner[0]);line(inner,true);
+const plane=(w,d,c,x,y,z)=>{const m=add(new T.Mesh(new T.PlaneGeometry(w,d),mat(c)),x,y,z);m.rotation.x=-Math.PI/2};
+plane(10,26,0x9c8458,0,.06,0);plane(3.05,22.5,0xc9ad78,0,.08,0);
+for(const z of[-10.06,10.06]){plane(3.6,.12,0xffffff,0,.1,z-Math.sign(z)*1.22);
+  for(const x of[-.23,0,.23])add(new T.Mesh(new T.CylinderGeometry(.06,.06,.9,6),basic(0xffe9a0)),x,.5,z)}
+sweep(0,360,[[3,0],[3,1.5]],mat(0x14356b,{emissive:0x0b1d3d}));
+sweep(0,360,[[3,0],[36,0]],mat(0x1a2233));
+// seat geometry: base + backrest
+function seatGeo(){const parts=[[.7,.14,.55,0,.3,0],[.7,.6,.12,0,.62,-.27]].map(([w,h,d,x,y,z])=>new T.BoxGeometry(w,h,d).translate(x,y,z).toNonIndexed());
+  const g=new T.BufferGeometry();for(const k of['position','normal'])g.setAttribute(k,new T.Float32BufferAttribute(parts.flatMap(p=>Array.from(p.attributes[k].array)),3));return g}
+const sg=seatGeo(),dummy=new T.Object3D(),col=new T.Color();
+// name, start, end, inner distance, base height, rows, price, roof, rise
+const DEF=[['Grand Stand Lower',250,290,6,2,10,10000],['Grand Stand Upper',250,290,20,13,9,15000,1],
+['Club House',295,335,6,2,12,7500,1],['Block A',340,380,6,2,10,3000],['Block A Upper Tier',340,380,20,13,8,4000,1],
+['Block B',25,65,6,2,14,2500],['Grass Embankment',70,110,6,1,14,1500,0,.45],['Block C',115,155,6,2,14,2500],
+['Block D',160,200,6,2,10,3000],['Block D Upper Tier',160,200,20,13,8,4000,1],
+['West Lower Tier',205,245,6,2,10,5000],['West Upper Tier',205,245,20,13,8,6000,1]];
+const SOLD=0x3a4150,FREE=0x1fd1a5,GOLD=0xffc933;
+const stands=DEF.map(([name,a0,a1,d,h,rows,price,roof,rise=.65],id)=>{
+  const s={name,a0,a1,d,h,rows,price,id,rise,mid:(a0+a1)/2,seats:[]};
+  const prof=[[d-.6,0],[d-.6,h]];for(let r=0;r<rows;r++)prof.push([d+r*1.1+.5,h+r*rise],[d+r*1.1+.5,h+(r+1)*rise]);
+  if(h>5)prof.splice(0,2,[d-.6,h-2],[d-.6,h]);
+  s.base=grass&&(name[0]=='G'&&rise<.5)?0x24552d:0x404b63;
+  s.slab=sweep(a0+.6,a1-.6,prof,mat(s.base));s.slab.userData.s=s;
+  for(let r=0;r<rows;r++){const dd=d+r*1.1,len=(a1-a0-4)*R*(FX+FZ+2*dd)/2,n=Math.floor(len/.95);
+    for(let i=0;i<n;i++){const p=at(a0+2+(a1-a0-4)*(i+.5)/n,dd,h+r*rise);
+      s.seats.push({s,p,row:String.fromCharCode(65+r),no:i+1,i:s.seats.length,sold:rnd()<.3})}}
+  s.mesh=new T.InstancedMesh(sg,mat(0xffffff,{emissive:0x111418}),s.seats.length);s.mesh.userData.s=s;
+  for(const q of s.seats){dummy.position.copy(q.p);dummy.rotation.y=Math.atan2(-q.p.x,-q.p.z);dummy.updateMatrix();s.mesh.setMatrixAt(q.i,dummy.matrix)}
+  add(s.mesh);
+  const top=h+rows*rise,back=d+rows*1.1;
+  sweep(a0+.6,a1-.6,[[back,h>5?h-2:0],[back,top+1]],mat(0x252d42));
+  sweep(a0+.6,a1-.6,[[back,top+1],[back,top+1.5]],basic(0xffd27a));
+  if(roof){s.roof=new T.Group();scene.add(s.roof);
+    s.roof.add(sweep(a0,a1,[[back+2,top+5],[back-3,top+7.5],[d+4,top+7.8],[d-1,top+6.8]],new T.MeshPhongMaterial({color:0x8d9bb3,shininess:80,side:T.DoubleSide})));
+    const tr=[];for(let a=a0;a<=a1;a+=8){const A=at(a,back+1,top),B=at(a,back+1,top+5.4),C=at(a,back-3,top+7.4),D=at(a,d,top+6.9);tr.push(A,B,B,C,C,D,D,B)}
+    const l=new T.LineSegments(new T.BufferGeometry().setFromPoints(tr),new T.LineBasicMaterial({color:0xc8d4ee}));s.roof.add(l)}
+  $('pick').add(new Option(name+' · '+lkr(price),id));
+  return s});
+// floodlight towers
+const glow=tex(128,128,x=>{const g=x.createRadialGradient(64,64,0,64,64,64);g.addColorStop(0,'#fff6dcff');g.addColorStop(.25,'#ffd58a66');g.addColorStop(1,'#ffd58a00');x.fillStyle=g;x.fillRect(0,0,128,128)});
+for(const a of[22,68,112,158,202,338]){const p=at(a,42,0),H=58;
+  add(new T.Mesh(new T.CylinderGeometry(.5,1.3,H,8),mat(0x78849c)),p.x,H/2,p.z);
+  const head=add(new T.Mesh(new T.BoxGeometry(11,6,1),basic(0xfff3d0)),p.x,H,p.z);head.lookAt(0,0,0);
+  const sp=add(new T.Sprite(new T.SpriteMaterial({map:glow,blending:T.AdditiveBlending,depthWrite:false})),p.x,H,p.z);sp.scale.set(34,34,1);
+  const from=V(p.x,H,p.z),dir=from.clone().negate(),len=dir.length()*.85;
+  const cone=add(new T.Mesh(new T.ConeGeometry(17,len,24,1,true),basic(0xffdf9e,{transparent:true,opacity:.025,blending:T.AdditiveBlending,depthWrite:false})));
+  cone.position.copy(from).addScaledVector(dir.normalize(),len/2);cone.quaternion.setFromUnitVectors(V(0,-1,0),dir)}
+// night city and trees
+plane(1400,1400,0x090f1d,0,-.3,0);
+const win=tex(64,64,x=>{x.fillStyle='#000';x.fillRect(0,0,64,64);for(let i=4;i<60;i+=8)for(let j=4;j<60;j+=8)if(rnd()<.3){x.fillStyle=rnd()<.7?'#ffc56e':'#9fd8ff';x.fillRect(i,j,3,4)}});
+function scatter(geo,m,n,min,max,fn){const im=new T.InstancedMesh(geo,m,n);for(let i=0;i<n;i++){const a=rnd()*6.283,r=min+rnd()*(max-min);dummy.position.set(Math.cos(a)*r,0,Math.sin(a)*r);dummy.rotation.y=rnd()*3;fn();dummy.updateMatrix();im.setMatrixAt(i,dummy.matrix)}dummy.scale.set(1,1,1);add(im)}
+scatter(new T.BoxGeometry(1,1,1).translate(0,.5,0),mat(0x131b2e,{emissive:0xffffff,emissiveMap:win}),1600,150,480,()=>dummy.scale.set(4+rnd()*8,3+rnd()**3*24,4+rnd()*8));
+scatter(new T.IcosahedronGeometry(1,0),mat(0x123021),1100,115,190,()=>dummy.scale.setScalar(1.5+rnd()*2.5));
+scatter(new T.SphereGeometry(.6,4,3),basic(0xffb65c),900,118,420,()=>dummy.scale.set(1,1,1));
+// state, camera and UI
+let mode=0,stand=null,hover=null,seat=null,picked=[],tween=null,yaw=0,pitch=0;
+const look=V(0,0,0),orbit={t:.8,p:.85,r:255};
+const reduce=matchMedia('(prefers-reduced-motion:reduce)').matches;
+const orbitPos=()=>{const r=orbit.r/Math.min(1,cam.aspect*.9+.15);return V(r*Math.sin(orbit.p)*Math.cos(orbit.t),r*Math.cos(orbit.p),r*Math.sin(orbit.p)*Math.sin(orbit.t))};
+function fly(pos,to){tween={p0:cam.position.clone(),l0:look.clone(),p1:pos,l1:to,t:performance.now(),ms:reduce?1:1600}}
+function paint(s){for(const q of s.seats){const on=mode&&s==stand;
+  col.set(picked.includes(q)?GOLD:q==hover?0xffffff:on?(q.sold?SOLD:FREE):(q.sold?0x252c3d:0x3b7486));s.mesh.setColorAt(q.i,col)}s.mesh.instanceColor.needsUpdate=true}
+function setMode(m,s=stand){
+  const old=stand;mode=m;stand=m?s:null;hover=null;$('tip').style.display='none';
+  stands.forEach(x=>{x.slab.material.color.set(x.base);x.slab.material.emissive.set(0);if(x.roof)x.roof.visible=!(m==1&&Math.abs(x.mid-stand.mid)<5)});
+  if(old)paint(old);if(stand)paint(stand);
+  if(!m)fly(orbitPos(),V(0,0,0));
+  if(m==1){const top=s.h+s.rows*s.rise,far=cam.aspect<1?38:24;yaw=pitch=0;fly(at(s.mid,s.d-far,top+19),at(s.mid,s.d+s.rows*.5,s.h+s.rows*s.rise/2))}
+  if(m==2){yaw=pitch=0;const p=seat.p.clone();p.y+=1.3;fly(p,V(0,1,0))}
+  ui()}
+const label=q=>q.s.name+', row '+q.row+', seat '+q.no;
+function ui(){
+  const s=stand,q=picked.includes(seat)?seat:null;
+  $('crumb').textContent='Overview'+(s?' > '+s.name:'')+(mode==2?' > '+seat.row+seat.no:'');
+  $('num').textContent=q?q.row+q.no:'';
+  $('info').innerHTML=q?`<b>${q.s.name}</b><br><small>Row ${q.row}, seat ${q.no}</small> ${lkr(q.s.price)}${picked.length>1?` <small>(${picked.length} seats)</small>`:''}`
+    :s?`<b>${s.name}</b> ${lkr(s.price)}<br><small class="key">Tap a seat<i style="background:#1fd1a5"></i>Available<i style="background:#ffc933"></i>Selected<i style="background:#3a4150"></i>Sold</small>`
+    :`<b>Pick your stand</b><br><small>Drag to rotate, scroll to zoom</small>`;
+  $('pick').hidden=!!mode;$('back').hidden=!mode;$('view').hidden=!mode;
+  $('view').disabled=!q&&mode!=2;$('view').textContent=mode==2?'Seat Map':'View from Seat';
+  $('go').disabled=!picked.length;$('go').textContent=picked.length>1?'Continue to Checkout':'Reserve Seat'}
+$('back').onclick=()=>setMode(0);
+$('view').onclick=()=>setMode(mode==2?1:2,mode==2?stand:seat.s);
+$('pick').onchange=e=>{if(e.target.value)setMode(1,stands[e.target.value]);e.target.value=''};
+const sheet=$('sheet'),close=()=>sheet.classList.remove('on');
+$('go').onclick=()=>{
+  sheet.innerHTML=`<h2>Booking summary</h2><small>Sri Lanka vs India, Day/Night ODI, 2:30 PM</small><ul>${picked.map(q=>`<li><span>${label(q)}</span><b>${lkr(q.s.price)}</b></li>`).join('')}<li><b>Total</b><b>${lkr(picked.reduce((a,q)=>a+q.s.price,0))}</b></li></ul><button class="cta" id="ok">Confirm booking (demo)</button> <button id="x">Close</button>`;
+  sheet.classList.add('on');$('x').onclick=close;
+  $('ok').onclick=()=>{const done=picked;picked=[];done.forEach(q=>q.sold=true);new Set(done.map(q=>q.s)).forEach(paint);
+    if(mode==2)setMode(1);else ui();
+    sheet.innerHTML='<h2>Booking confirmed</h2><p>This is a demo, so no payment was taken.</p><br><button id="x">Done</button>';$('x').onclick=close}};
+addEventListener('keydown',e=>{if(e.key=='Escape'){sheet.classList.contains('on')?close():setMode(mode==2?1:0)}});
+// pointer input
+const ray=new T.Raycaster(),ptr=new T.Vector2();let down=null,moved=0;
+function hit(e){ptr.set(e.clientX/innerWidth*2-1,1-e.clientY/innerHeight*2);ray.setFromCamera(ptr,cam);
+  if(mode){const h=ray.intersectObject(stand.mesh)[0];return h?stand.seats[h.instanceId]:null}
+  const h=ray.intersectObjects(stands.map(s=>s.slab))[0];return h?h.object.userData.s:null}
+function setHover(h,e){
+  const tip=$('tip');
+  if(!mode){stands.forEach(s=>{s.slab.material.color.set(s==h?0x35e7ff:s.base);s.slab.material.emissive.set(s==h?0x0b6f66:0)});
+    if(h){tip.innerHTML=`<b>${h.name}</b><br>${lkr(h.price)}<br><small>${h.seats.filter(q=>!q.sold).length} of ${h.seats.length} available</small>`}}
+  else{const old=hover;hover=h;if(old!=h)paint(stand);if(h)tip.innerHTML=`<b>Row ${h.row}, seat ${h.no}</b><br><small>${h.sold?'Sold':lkr(stand.price)}</small>`}
+  tip.style.display=h?'block':'none';
+  if(h){tip.style.left=Math.min(e.clientX+14,innerWidth-190)+'px';tip.style.top=e.clientY+14+'px'}}
+const cv=gl.domElement;
+cv.onpointerdown=e=>{down=[e.clientX,e.clientY];moved=0;cv.setPointerCapture(e.pointerId)};
+cv.onpointermove=e=>{
+  if(down){const dx=e.clientX-down[0],dy=e.clientY-down[1];moved+=Math.abs(dx)+Math.abs(dy);down=[e.clientX,e.clientY];
+    if(tween)return;
+    if(!mode){orbit.t+=dx*.005;orbit.p=Math.max(.3,Math.min(1.25,orbit.p-dy*.004))}
+    else{const lim=mode==2?.9:.5;yaw=Math.max(-lim,Math.min(lim,yaw+dx*.004));pitch=Math.max(-.25,Math.min(.35,pitch+dy*.003))}}
+  else if(mode!=2&&!tween&&e.pointerType=='mouse')setHover(hit(e),e)};
+cv.onpointerup=e=>{down=null;if(moved>8||tween||mode==2)return;const h=hit(e);if(!h)return;
+  if(!mode)return setMode(1,h);
+  if(h.sold)return;seat=h;
+  if(picked.includes(h))picked=picked.filter(q=>q!=h);else if(picked.length<6)picked.push(h);
+  paint(stand);ui()};
+cv.onpointercancel=()=>down=null;
+cv.ondblclick=e=>{if(mode!=1||tween)return;const h=hit(e);if(h&&!h.sold){seat=h;if(!picked.includes(h)&&picked.length<6)picked.push(h);if(picked.includes(h))setMode(2)}};
+cv.onwheel=e=>{if(!mode&&!tween)orbit.r=Math.max(170,Math.min(360,orbit.r+e.deltaY*.15))};
+function size(){gl.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.fov=cam.aspect<1?62:45;cam.updateProjectionMatrix()}
+addEventListener('resize',size);size();stands.forEach(paint);ui();cam.position.copy(orbitPos());
+gl.setAnimationLoop(now=>{
+  if(tween){const k=Math.max(0,Math.min(1,(now-tween.t)/tween.ms)),e=k<.5?4*k*k*k:1-(-2*k+2)**3/2;
+    cam.position.lerpVectors(tween.p0,tween.p1,e);cam.position.y+=Math.sin(Math.PI*e)*18;look.lerpVectors(tween.l0,tween.l1,e);cam.lookAt(look);
+    if(k==1)tween=null}
+  else if(!mode){cam.position.copy(orbitPos());cam.lookAt(look)}
+  else{const v=look.clone().sub(cam.position),len=v.length(),a=Math.atan2(v.x,v.z)+yaw,b=Math.asin(v.y/len)+pitch;
+    cam.lookAt(cam.position.clone().add(V(Math.sin(a)*Math.cos(b),Math.sin(b),Math.cos(a)*Math.cos(b))))}
+  gl.render(scene,cam)});
+</script>
+<script src="app.js"></script>
+</body>
+</html>
